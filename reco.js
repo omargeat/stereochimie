@@ -64,15 +64,20 @@ function extract(gray,w,h,nmax){var pts=[], desc=[], f=1/FACTOR, n0=nmax*(1-f)/(
 
 /* ---------- Appariement ---------- */
 function pop(v){v=v-((v>>>1)&0x55555555); v=(v&0x33333333)+((v>>>2)&0x33333333); return (((v+(v>>>4))&0x0f0f0f0f)*0x01010101)>>>24;}
-function matchSets(q,r){var out=[], qd=q.desc, rd=r.desc;
+// ratio : test de Lowe (0,8 pour une page). Une figure au trait répète les mêmes lettres (H, C…) : le test serait trop sévère ;
+// on lui préfère alors un ratio lâche et la réciprocité (chacun est le plus proche de l'autre), RANSAC faisant le tri.
+function matchSets(q,r,ratio,croise){ratio=ratio||.8; var out=[], qd=q.desc, rd=r.desc;
   for(var i=0;i<q.n;i++){var b1=999,b2=999,bi=-1,o=i*8;
     for(var j=0;j<r.n;j++){var p=j*8, d=pop(qd[o]^rd[p])+pop(qd[o+1]^rd[p+1])+pop(qd[o+2]^rd[p+2])+pop(qd[o+3]^rd[p+3]);
       if(d>=b2) continue; d+=pop(qd[o+4]^rd[p+4])+pop(qd[o+5]^rd[p+5])+pop(qd[o+6]^rd[p+6])+pop(qd[o+7]^rd[p+7]);
       if(d<b1){b2=b1;b1=d;bi=j;} else if(d<b2) b2=d;}
-    if(bi>=0&&b1<.8*b2&&b1<80) out.push([q.pts[i*2],q.pts[i*2+1],r.pts[bi*2],r.pts[bi*2+1],b1,bi]);}
+    if(bi>=0&&b1<ratio*b2&&b1<80) out.push([q.pts[i*2],q.pts[i*2+1],r.pts[bi*2],r.pts[bi*2+1],b1,bi]);}
   // un point de référence ne sert qu'une fois : on garde son meilleur correspondant
   var best={}; out.forEach(function(m){var k=m[5]; if(!best[k]||m[4]<best[k][4]) best[k]=m;});
-  return Object.keys(best).map(function(k){return best[k];});}
+  var res=Object.keys(best).map(function(k){return best[k];});
+  if(croise) res=res.filter(function(m){var p=m[5]*8, bd=999; // réciprocité : aucun autre point de l'image n'est plus proche de ce point de référence
+    for(var i=0;i<q.n;i++){var o=i*8, d=0; for(var t=0;t<8;t++) d+=pop(qd[o+t]^rd[p+t]); if(d<bd) bd=d;} return m[4]<=bd;});
+  return res;}
 
 /* ---------- Homographie par RANSAC ---------- */
 function solve(A,b){var n=b.length,i,j,k; // élimination de Gauss avec pivot partiel
@@ -103,22 +108,31 @@ function ransac(m,iters,tol){var best=0,bestH=null,s=777,n=m.length; if(n<8) ret
 /* ---------- Reconnaissance ----------
    refs : [{page, w, h, n, pts, desc, zones:[{id, x0,y0,x1,y1}]}]
    Renvoie la page reconnue, la structure dont la zone est la plus proche du centre de l'image, et les scores. */
-function recognize(gray,w,h,refs,nmax){var q=extract(gray,w,h,nmax||700), res=refs.map(function(r){
-    var m=matchSets(q,r), g=ransac(m,2000,5); return {ref:r,inliers:g.inliers,H:g.H,matches:m.length};});
+// points d'intérêt du centre de l'image seulement (rectangle du viseur, agrandi), en coordonnées de l'image entière
+function centre(gray,w,h,nmax){var cw=Math.min(w,Math.round(w*.96)), ch=Math.min(h,Math.round(Math.min(h,w*.75))), x0=Math.round((w-cw)/2), y0=Math.round((h-ch)/2), c=new Uint8Array(cw*ch);
+  for(var y=0;y<ch;y++) c.set(gray.subarray((y+y0)*w+x0,(y+y0)*w+x0+cw),y*cw);
+  var f=extract(c,cw,ch,nmax); for(var i=0;i<f.n;i++){f.pts[2*i]+=x0; f.pts[2*i+1]+=y0;} return f;}
+function recognize(gray,w,h,refs,nmax){var q=extract(gray,w,h,nmax||700), qc=centre(gray,w,h,800), res=refs.map(function(r){
+    // une figure seule se cherche dans le centre de l'image (le viseur), où elle a assez de points ; une page, dans toute l'image
+    var fig=r.zones.length===1&&r.page%1, m=fig?matchSets(qc,r,.95,true):matchSets(q,r), g=ransac(m,fig?3000:2000,5); return {ref:r,inliers:g.inliers,H:g.H,matches:m.length,min:fig?22:16};});
   res.sort(function(a,b){return b.inliers-a.inliers;});
   var top=res[0], out={features:q.n,page:top.ref.page,inliers:top.inliers,second:res[1]?res[1].inliers:0,id:null};
-  if(top.inliers<16) return out;
+  if(!res.some(function(r){return r.inliers>=r.min;})) return out;   // seuil plus haut pour une figure seule (appariement plus lâche)
   // plusieurs pages peuvent être visibles à la fois : on retient celle que vise le centre de l'image
   function dist(z,c){var dx=Math.max(z.x0-c[0],0,c[0]-z.x1), dy=Math.max(z.y0-c[1],0,c[1]-z.y1); return Math.sqrt(dx*dx+dy*dy);}
-  var cands=res.filter(function(r){return r.inliers>=16&&r.inliers>=.4*top.inliers;}).map(function(r){
-    var c=apply(r.H,w/2,h/2); return {r:r,c:c,d:dist({x0:0,y0:0,x1:r.ref.w,y1:r.ref.h},c)};});
+  var cands=res.filter(function(r){return r.inliers>=r.min&&r.inliers>=.4*top.inliers;}).map(function(r){
+    var c=apply(r.H,w/2,h/2), zd=Infinity, zid=null; r.ref.zones.forEach(function(z){var d=dist(z,c); if(d<zd){zd=d;zid=z.id;}});
+    return {r:r,c:c,d:dist({x0:0,y0:0,x1:r.ref.w,y1:r.ref.h},c),zd:zd,zid:zid};});
   var visibles=cands.map(function(k){return k.r;});
   cands=cands.filter(function(k){return k.d<120;}); if(!cands.length) return out;   // le centre de l'image doit viser la page, ou presque
-  cands.sort(function(a,b){return (a.d-b.d)||(b.r.inliers-a.r.inliers);});
-  var best=cands[0], others=res.filter(function(r){return visibles.indexOf(r)<0;});
-  if(others.length&&best.r.inliers<2*others[0].inliers) return out;   // pas assez net par rapport aux pages non retenues
-  out.page=best.r.ref.page; out.inliers=best.r.inliers; out.centre=best.c;
-  var bd=Infinity; best.r.ref.zones.forEach(function(z){var d=dist(z,best.c); if(d<bd){bd=d;out.id=z.id;}});
+  // on retient la référence dont un cadre « 3D » est le plus près du centre de l'image (une figure vue de près en montre aussi une voisine)
+  cands.sort(function(a,b){return (Math.max(a.d,a.zd>15?a.zd:0)-Math.max(b.d,b.zd>15?b.zd:0))||(b.r.inliers-a.r.inliers);});
+  var best=cands[0], id=best.zid, bd=best.zd;
+  if(bd>(best.r.ref.page%1?40:70)) return out;   // le centre de l'image doit viser un cadre « 3D », ou tout près
+  // concurrents : les références qui ne désignent ni la même page du poly ni la même figure (une figure seule et sa page se confirment)
+  var pg=Math.floor(best.r.ref.page), others=res.filter(function(r){return visibles.indexOf(r)<0&&Math.floor(r.ref.page)!==pg&&!(r.ref.zones.length===1&&r.ref.zones[0].id===id);});
+  if(others.length&&best.r.inliers<2*others[0].inliers) return out;   // pas assez net par rapport aux autres pages
+  out.page=best.r.ref.page; out.inliers=best.r.inliers; out.centre=best.c; out.id=id;
   return out;}
 
 /* ---------- Références sous forme compacte (base64) ---------- */
@@ -137,7 +151,7 @@ if(typeof module!=='undefined'&&module.exports) module.exports=API; else root.Po
 if(typeof importScripts==='function'){
   var REFS=null;
   root.onmessage=function(e){var d=e.data;
-    if(!REFS){importScripts('reco-data.js?v=1'); REFS=root.POLY3D_RECO_DATA.map(function(r){var f=unpack(r); f.page=r.page; f.zones=r.zones; f.w=r.w; f.h=r.h; return f;});}
+    if(!REFS){importScripts('reco-data.js?v=2'); REFS=root.POLY3D_RECO_DATA.map(function(r){var f=unpack(r); f.page=r.page; f.zones=r.zones; f.w=r.w; f.h=r.h; return f;});}
     var t=Date.now(), rgba=d.rgba, n=d.w*d.h, g=new Uint8Array(n);
     for(var i=0;i<n;i++) g[i]=(rgba[i*4]*77+rgba[i*4+1]*150+rgba[i*4+2]*29)>>8;
     // 1000 points par image : plus de marge pour les pages pauvres en détails (2 et 3)

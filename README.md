@@ -29,8 +29,11 @@ l'outil aux collègues. Elle sera refaite sur leur propre poly.
 ## Scanner une figure du poly
 
 - `scanner.html`, `scanner.js`, `reco.js` : repris de Poly3D. Une figure encadrée « 3D » visée par la caméra ouvre la page de la molécule.
-- `reco-data.js` : points de repère des pages du poly, produits par `tools/build-reco.js` à partir du PDF avec ses cadres
-  (`pdftoppm -r 72 -gray -png poly.pdf pages/p`, puis `node tools/build-reco.js pages tools/zones-demo.json`).
+- `reco-data.js` : points de repère du poly, produits par `tools/build-reco.js` à partir du PDF avec ses cadres :
+  chaque page entière (téléphone tenu loin) et chaque figure encadrée avec son voisinage (téléphone tenu près).
+  `pdftoppm -r 72 -gray -png poly.pdf p72/p`, `pdftoppm -r 200 -gray -png poly.pdf p200/p`, puis `node tools/build-reco.js p72 p200 tools/zones-demo.json`.
+- Différences avec Poly3D : les figures de chimie sont des dessins au trait qui répètent les mêmes lettres (H, C…) ; une figure seule
+  est donc cherchée au centre de l'image (le rectangle du viseur), avec un appariement plus lâche et un seuil plus haut.
 - `tools/zones-demo.json` : la position de chaque cadre sur chaque page (points, origine en haut à gauche) et la page qu'il ouvre.
 
 ## Réalité augmentée du téléphone
