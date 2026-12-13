@@ -72,7 +72,7 @@ var panel=h('section',{'class':'panel','aria-label':'Commandes'},
   '<div class="row"><span>Vue</span><div class="seg" id="views">'+vues+'</div></div>'+
   '<div class="row"><span>Modèle</span><div class="seg" id="models"><button data-model="boules">Boules</button><button data-model="compact">Compact</button><button data-model="dessin">Dessin</button></div></div>'+
   '<p class="facts"></p>'+
-  '<p class="help">Glisser pour tourner (quand il y a plusieurs molécules, celle qu'on touche tourne seule), molette ou pincement pour zoomer. « Dessin » trace la représentation de Cram de la molécule telle qu\'on la voit, et la projection de Newman en vue Newman.</p>');
+  '<p class="help">Glisser pour tourner (quand il y a plusieurs molécules, celle qu\'on touche tourne seule), molette ou pincement pour zoomer. « Dessin » trace la représentation de Cram de la molécule telle qu\'on la voit, et la projection de Newman en vue Newman.</p>');
 panel.querySelector('.facts').textContent=S.infos;
 var slider=null, outTheta=null, playBtn=null, eCanvas=null;
 if(TOR){
