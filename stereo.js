@@ -72,7 +72,7 @@ var panel=h('section',{'class':'panel','aria-label':'Commandes'},
   '<div class="row"><span>Vue</span><div class="seg" id="views">'+vues+'</div></div>'+
   '<div class="row"><span>Modèle</span><div class="seg" id="models"><button data-model="boules">Boules</button><button data-model="compact">Compact</button><button data-model="dessin">Dessin</button></div></div>'+
   '<p class="facts"></p>'+
-  '<p class="help">Glisser pour tourner, molette ou pincement pour zoomer. « Dessin » trace la représentation de Cram de la molécule telle qu\'on la voit, et la projection de Newman en vue Newman.</p>');
+  '<p class="help">Glisser pour tourner (quand il y a plusieurs molécules, celle qu'on touche tourne seule), molette ou pincement pour zoomer. « Dessin » trace la représentation de Cram de la molécule telle qu\'on la voit, et la projection de Newman en vue Newman.</p>');
 panel.querySelector('.facts').textContent=S.infos;
 var slider=null, outTheta=null, playBtn=null, eCanvas=null;
 if(TOR){
@@ -132,11 +132,14 @@ function quatFor(view){
   if(view==='poly') return [0,0,0,1];
   if(view==='newman'){var P=pos[0]; return quatLook(sub(P[NEW.avant],P[NEW.arriere]),[0,1,0]);}
   return quatLook([.55,.38,1],[0,1,0]);}
-var q=quatFor('poly'), W=1, H=1, dpr=1, anim=null;
+// chaque molécule a sa propre orientation et tourne sur place, autour de son centre (plusieurs molécules côte à côte)
+var mcentre=mols.map(function(M){var c=[0,0,0]; M.base.forEach(function(p){c=add(c,p);}); return mul(c,1/M.base.length);});
+var qs=mols.map(function(){return quatFor('poly');}), cible=-1, W=1, H=1, dpr=1, anim=null;
 function scale(){return Math.min(W/2/EX,H/2/EY)*state.zoom*(state.model==='compact'?.72:1);}
-function projector(){var M=mFromQ(q), pers=state.view==='free'&&state.persp&&state.model!=='dessin', s=scale(), cx=W/2, cy=H/2, D=Rgeo*4;
-  return function(p){p=sub(p,centre); var z=M[6]*p[0]+M[7]*p[1]+M[8]*p[2], f=(pers?D/(D-z):1)*s;
-    return {x:cx+(M[0]*p[0]+M[1]*p[1]+M[2]*p[2])*f, y:cy-(M[3]*p[0]+M[4]*p[1]+M[5]*p[2])*f, z:z, f:f};};}
+function projector(k){var M=mFromQ(qs[k]), pers=state.view==='free'&&state.persp&&state.model!=='dessin', s=scale(), D=Rgeo*4,
+    o=sub(mcentre[k],centre), cx=W/2+o[0]*s, cy=H/2-o[1]*s, c=mcentre[k];
+  return function(p){p=sub(p,c); var z=M[6]*p[0]+M[7]*p[1]+M[8]*p[2], f=(pers?D/(D-z):1)*s;
+    return {x:cx+(M[0]*p[0]+M[1]*p[1]+M[2]*p[2])*f, y:cy-(M[3]*p[0]+M[4]*p[1]+M[5]*p[2])*f, z:z+o[2], f:f};};}
 
 /* ---------- Couleurs (feuille de style) ---------- */
 var col={};
@@ -148,9 +151,9 @@ function applyTheme(){['C','H','O','N'].forEach(function(e){var c=rgb(css('--el-
   ['ink','surface','muted','bleu','rouge','accent','bond'].forEach(function(k){col[k]=css('--'+k);}); draw();}
 
 /* ---------- Dessin en trois dimensions (boules et bâtons, compact) ---------- */
-function render3D(proj,s){
+function render3D(s){
   var items=[], compact=state.model==='compact';
-  mols.forEach(function(M,k){var P=pos[k];
+  mols.forEach(function(M,k){var P=pos[k], proj=projector(k);
     function rayon(i){var e=EL[M.el[i]]||EL.C; return compact?e.v:e.b;}
     P.forEach(function(p,i){var t=proj(p); items.push({k:'atom',x:t.x,y:t.y,z:t.z,r:rayon(i)*t.f,el:M.el[i],marque:M.marques[i],
       prio:state.prio&&(M.src.prioritaires||[]).indexOf(i)>=0});});
@@ -159,7 +162,7 @@ function render3D(proj,s){
       if(b[2]>1){ // liaison multiple : traits parallèles, dans le plan des substituants (double) ou face à l'écran (triple)
         var k3=M.voisins[b[0]].filter(function(j){return j!==b[1];})[0], n;
         if(b[2]===2&&k3!=null){n=norm(cross(d,cross(sub(P[k3],A),d)));}
-        else {var Mq=mFromQ(q); n=norm(cross(d,[Mq[6],Mq[7],Mq[8]]));}
+        else {var Mq=mFromQ(qs[k]); n=norm(cross(d,[Mq[6],Mq[7],Mq[8]]));}
         off=b[2]===2?[mul(n,.17),mul(n,-.17)]:[[0,0,0],mul(n,.22),mul(n,-.22)]; w=.065;}
       off.forEach(function(o){var nseg=6;
         for(var i=0;i<nseg;i++){var a=proj(add(lerp(A,B,i/nseg),o)), c=proj(add(lerp(A,B,(i+1)/nseg),o));
@@ -180,10 +183,10 @@ function render3D(proj,s){
 function texte(x,y,t,align,color,fs){ctx.font='500 '+fs+'px "IBM Plex Sans",system-ui,sans-serif'; ctx.textAlign=align; ctx.textBaseline='middle';
   ctx.lineJoin='round'; ctx.lineWidth=5; ctx.strokeStyle=col.surface; ctx.strokeText(t,x,y); ctx.fillStyle=color; ctx.fillText(t,x,y);}
 function largeur(t,fs){ctx.font='500 '+fs+'px "IBM Plex Sans",system-ui,sans-serif'; return ctx.measureText(t).width;}
-function renderDessin(proj,s){
+function renderDessin(s){
   var fs=Math.max(10,Math.min(22,.44*s)), newman=state.view==='newman'&&!anim&&NEW;
   ctx.lineCap='round';
-  mols.forEach(function(M,k){var P=pos[k], T=P.map(proj), vis=function(i){return !M.cache[i];};
+  mols.forEach(function(M,k){var P=pos[k], T=P.map(projector(k)), vis=function(i){return !M.cache[i];};
     // graphe visible : un groupe compte pour un seul atome (son ancre)
     var deg=M.el.map(function(_,i){return vis(i)?M.voisins[i].filter(vis).length:0;});
     var D=T.map(function(t){return {x:t.x,y:t.y};}), L3=function(i,j){return len(sub(P[i],P[j]));};
@@ -260,10 +263,10 @@ function cadresPrio(M,D,fs,T){
 
 function render(){
   ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H);
-  geometrie(); var proj=projector(), s=scale();
-  if(state.model==='dessin') renderDessin(proj,s); else render3D(proj,s);
+  geometrie(); var s=scale();
+  if(state.model==='dessin') renderDessin(s); else render3D(s);
   // nom de chaque molécule, sous elle
-  mols.forEach(function(M,k){ if(!M.src.etiquette) return; var T=pos[k].map(proj), x=0, y=-1e9;
+  mols.forEach(function(M,k){ if(!M.src.etiquette) return; var T=pos[k].map(projector(k)), x=0, y=-1e9;
     T.forEach(function(t){x+=t.x/T.length; y=Math.max(y,t.y);});
     ctx.font='500 13px "IBM Plex Sans",system-ui,sans-serif'; ctx.textAlign='center'; ctx.textBaseline='top'; ctx.fillStyle=col.muted; ctx.fillText(M.src.etiquette,x,y+(state.model==='dessin'?Math.max(.6*s,2.6*Math.max(10,Math.min(22,.44*s))):.6*s));});
   caption(); if(eCanvas) courbe();
@@ -297,10 +300,10 @@ function resize(){W=stage.clientWidth||1; H=stage.clientHeight||1; dpr=Math.min(
 
 /* ---------- Changement de vue ---------- */
 var reduce=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
-function goTo(view){geometrie(); var q1=quatFor(view); if(reduce){q=q1;anim=null;draw();return;}
-  anim={q0:q,q1:q1,t0:performance.now()}; requestAnimationFrame(tick);}
+function goTo(view){geometrie(); var q1=quatFor(view); if(reduce){qs=qs.map(function(){return q1;});anim=null;draw();return;}
+  anim={q0:qs.slice(),q1:q1,t0:performance.now()}; requestAnimationFrame(tick);}
 function tick(now){ if(!anim) return; var t=Math.min(1,(now-anim.t0)/450), e=t*t*(3-2*t);
-  q=qSlerp(anim.q0,anim.q1,e); if(t>=1){q=anim.q1;anim=null;} else requestAnimationFrame(tick); draw();}
+  qs=anim.q0.map(function(a){return qSlerp(a,anim.q1,e);}); if(t>=1){qs=qs.map(function(){return anim.q1;});anim=null;} else requestAnimationFrame(tick); draw();}
 
 /* ---------- Commandes ---------- */
 function press(el,on){el.setAttribute('aria-pressed',on?'true':'false');}
@@ -338,16 +341,20 @@ function count(){return Object.keys(pts).length;}
 function spread(){var k=Object.keys(pts);return Math.hypot(pts[k[0]].x-pts[k[1]].x,pts[k[0]].y-pts[k[1]].y);}
 function slant(){var k=Object.keys(pts);return Math.atan2(pts[k[1]].y-pts[k[0]].y,pts[k[1]].x-pts[k[0]].x);}
 stage.addEventListener('pointerdown',function(e){pts[e.pointerId]={x:e.clientX,y:e.clientY};
+  if(count()===1){cible=-1; if(mols.length>1){var b=stage.getBoundingClientRect(), x=e.clientX-b.left, bd=Infinity; // la molécule la plus proche du doigt
+    mols.forEach(function(M,k){var t=projector(k)(mcentre[k]), d=Math.abs(t.x-x); if(d<bd){bd=d;cible=k;}});}}
   try{stage.setPointerCapture(e.pointerId);}catch(_){ } stage.classList.add('dragging'); if(count()===2){pinch=spread(); twist=slant();}});
 stage.addEventListener('pointermove',function(e){var p=pts[e.pointerId]; if(!p) return;
   var dx=e.clientX-p.x, dy=e.clientY-p.y; p.x=e.clientX; p.y=e.clientY;
   if(count()===2){var s=spread(), a=slant(), da=a-twist; if(da>Math.PI) da-=2*Math.PI; else if(da<-Math.PI) da+=2*Math.PI;
-    if(pinch>0){anim=null; q=qNorm(qMul([0,0,Math.sin(-da/2),Math.cos(-da/2)],q)); setZoom(state.zoom*s/pinch);}
+    if(pinch>0){anim=null; tourne([0,0,Math.sin(-da/2),Math.cos(-da/2)]); setZoom(state.zoom*s/pinch);}
     pinch=s; twist=a; return;}
   if(count()!==1||(!dx&&!dy)) return;
   if(state.view!=='free'){state.view='free'; sync();}
   anim=null; var l=Math.hypot(dx,dy), hf=l*.005, sn=Math.sin(hf)/l;
-  q=qNorm(qMul([dy*sn,dx*sn,0,Math.cos(hf)],q)); draw();});
+  tourne([dy*sn,dx*sn,0,Math.cos(hf)]); draw();});
+// rotation de la molécule touchée (de toutes, si le doigt n'est sur aucune en particulier)
+function tourne(r){qs=qs.map(function(q,k){return cible<0||cible===k?qNorm(qMul(r,q)):q;});}
 function up(e){delete pts[e.pointerId]; pinch=0; if(!count()) stage.classList.remove('dragging');}
 stage.addEventListener('pointerup',up); stage.addEventListener('pointercancel',up);
 stage.addEventListener('wheel',function(e){e.preventDefault(); setZoom(state.zoom*Math.exp(-e.deltaY*.0015));},{passive:false});
@@ -357,7 +364,7 @@ function setZoom(z){state.zoom=Math.max(.5,Math.min(5,z)); draw();}
 if(window.ResizeObserver) new ResizeObserver(resize).observe(stage); else window.addEventListener('resize',resize);
 if(window.matchMedia) matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyTheme);
 resize(); applyTheme(); sync();
-window.stereo={state:state,set:function(o){for(var k in o) state[k]=o[k]; if(o.view){geometrie(); q=quatFor(o.view); anim=null;} sync(); render();}};   // pour les contrôles
+window.stereo={state:state,set:function(o){for(var k in o) state[k]=o[k]; if(o.view){geometrie(); var q1=quatFor(o.view); qs=qs.map(function(){return q1;}); anim=null;} sync(); render();}};   // pour les contrôles
 }
 
 /* ---------- Démarrage selon la page ---------- */

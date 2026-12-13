@@ -39,7 +39,7 @@ function run(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){fail('Ce navigateur ne donne pas accès à la caméra.'); return;}
   navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}}).then(function(stream){
     video.srcObject=stream; start.hidden=true; etat.hidden=false; viseur.hidden=false; msg.className='msg'; msg.textContent='Recherche d\'une figure…';
-    if(!worker){worker=new Worker('reco.js?v=2'); worker.onmessage=onResult; worker.onerror=function(){fail('La reconnaissance n\'a pas pu démarrer.');};}
+    if(!worker){worker=new Worker('reco.js?v=3'); worker.onmessage=onResult; worker.onerror=function(){fail('La reconnaissance n\'a pas pu démarrer.');};}
     var p=video.play(); if(p&&p.catch) p.catch(function(){});
     busy=false; next(0);
   }).catch(function(){lance=false; fail('La caméra n\'est pas accessible. Autorisez-la dans le navigateur, ou choisissez la molécule dans la liste.');});
